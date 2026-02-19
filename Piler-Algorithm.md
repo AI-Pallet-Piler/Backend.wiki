@@ -491,6 +491,409 @@ location_to_order = {"A-01-01": 1, "A-02-01": 2}
 
 ---
 
+## Adapter Layer: `piler_adapter.py`
+
+The **adapter** bridges the application database and the packing algorithm. It handles data transformation, validation, and orchestration.
+
+### File Location
+`backend/app/algorithms/PalletPiler/piler_adapter.py`
+
+### Purpose
+
+1. **Extract order data** from database (Order, OrderLine, Product, Inventory, Location)
+2. **Transform** database entities into `Item` objects for the solver
+3. **Enrich** items with warehouse location & picking order information
+4. **Execute** the packing algorithm
+5. **Persist** results (JSON pallet instructions) and update order status
+
+---
+
+### Key Dependencies
+
+```python
+from sqlmodel import Session, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from . import piler                                    # Solver module
+from app.models.models import OrderLine, Product, Order, OrderStatus, Inventory, Location
+from app.db import engine
+from datetime import datetime
+from pathlib import Path
+```
+
+| Import | Purpose |
+|--------|---------|
+| `AsyncSession` | Async database connection pool |
+| `piler` | The constraint solver module |
+| `OrderLine`, `Product`, `Order` | Order & item metadata |
+| `Inventory`, `Location` | Warehouse location mapping |
+| `engine` | SQLAlchemy engine for connections |
+
+---
+
+### Function 1: `process_single_order(order_id, db)`
+
+**Signature:**
+```python
+async def process_single_order(order_id: int, db: AsyncSession) -> Optional[str]
+```
+
+**Input:**
+- `order_id`: Order primary key from database
+- `db`: Active async database session
+
+**Output:**
+- `str`: Path to saved JSON pallet instructions file
+- `None`: If order not found, invalid status, or error occurred
+
+**Execution Steps:**
+
+#### Step 1: Fetch Order
+```python
+stmt = select(Order).where(Order.order_id == order_id)
+order = await db.execute(stmt)
+```
+- Retrieves order from database
+- Checks `order.status == OrderStatus.NEW` (only processes new orders)
+- Returns `None` if not found or already being processed
+
+#### Step 2: Fetch OrderLines
+```python
+lines_stmt = select(OrderLine).where(OrderLine.order_id == order.order_id)
+order_lines = await db.execute(lines_stmt)
+```
+- Gets all line items in the order
+- Each line has: `product_id`, `quantity_ordered`
+
+#### Step 3: Build Items List (Data Transformation)
+
+For each **OrderLine**:
+
+**A. Fetch Product**
+```python
+product = await db.execute(
+    select(Product).where(Product.product_id == line.product_id)
+)
+```
+Retrieves:
+- `sku`: Product SKU (e.g., "SKU-001")
+- `name`: Product name (e.g., "Winter Jacket")
+- `width_cm`, `length_cm`, `height_cm`: Dimensions
+- `weight_kg`: Weight
+- `requires_upright`: Fragility/orientation flag
+- `is_fragile`: Prevents stacking on top
+
+**B. Fetch Warehouse Location**
+```python
+inventory = await db.execute(
+    select(Inventory).where(Inventory.product_id == product.product_id)
+)
+location = await db.execute(
+    select(Location).where(Location.location_id == inventory.location_id)
+)
+```
+Retrieves `location_code` (e.g., "A-01-01", "B-02-03").
+
+**C. Create Item for Each Quantity**
+```python
+for i in range(line.quantity_ordered):
+    item = piler.Item(
+        id=f"{product.sku}-{i}",           # Unique ID with instance count
+        name=product.name,
+        w=int(product.width_cm),
+        d=int(product.length_cm),
+        h=int(product.height_cm),
+        weight=float(product.weight_kg),
+        allow_tipping=not product.requires_upright,
+        is_fragile=product.is_fragile,
+        type_id=product.sku,               # Use SKU for tower prevention
+        location=location_code             # Warehouse location
+    )
+    all_items.append(item)
+```
+
+**Transformations:**
+- `requires_upright` → `allow_tipping` (inverted logic)
+- `sku` → `type_id` (for grouping identical products)
+- `location_code` → stored as `location` string
+
+#### Step 4: Assign Picking Order
+
+After all items are created, map warehouse locations to picking order (numeric rank):
+
+```python
+unique_locations = sorted(set(item.location for item in all_items))
+# E.g., ["A-01-01", "A-02-01", "B-01-01"]
+
+location_to_order = {loc: idx + 1 for idx, loc in enumerate(unique_locations)}
+# E.g., {"A-01-01": 1, "A-02-01": 2, "B-01-01": 3}
+
+for item in all_items:
+    item.picking_order = location_to_order.get(item.location, 1)
+```
+
+**Logic:**
+- Locations sorted **alphabetically** (A-01-01 < A-01-02 < ... < B-...)
+- Each unique location gets rank 1, 2, 3, ...
+- First location in sort order = lowest rank = must sit at bottom of pallet
+
+#### Step 5: Run Packing Algorithm
+
+```python
+pallet_instruction_json = piler.solve_multiple_pallets(
+    all_items, 
+    pallet_W=80,   # Pallet width (cm)
+    pallet_D=120,  # Pallet depth (cm)
+    pallet_H=150   # Pallet height (cm)
+)
+```
+
+Returns list of pallets with packed item coordinates.
+
+#### Step 6: Save Results to File
+
+```python
+script_dir = Path(__file__).parent
+output_dir = script_dir / "Pallets_Json"
+output_dir.mkdir(parents=True, exist_ok=True)
+
+filename = output_dir / f"pallet_instructions_{order.order_number}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+
+with open(filename, 'w') as f:
+    json.dump(pallet_instruction_json, f, indent=2)
+```
+
+**File naming:** `pallet_instructions_ORD-12345_20260219_143022.json`
+
+#### Step 7: Update Order Status
+
+```python
+order.status = OrderStatus.PACKING  # NEW → PACKING
+db.add(order)
+await db.commit()
+```
+
+Marks order as ready for picking (pallets generated).
+
+#### Error Handling
+
+```python
+try:
+    # ... execution ...
+except Exception as e:
+    logger.error(f"Error processing order {order_id}: {str(e)}", exc_info=True)
+    await db.rollback()  # Undo any partial changes
+    return None
+```
+
+---
+
+### Function 2: `process_all_new_orders()`
+
+**Signature:**
+```python
+async def process_all_new_orders()
+```
+
+**Purpose:** Batch process all orders with `NEW` status (typically run on schedule or demand).
+
+**Execution Steps:**
+
+1. **Query all NEW orders:**
+   ```python
+   orders = session.exec(select(Order).where(Order.status == OrderStatus.NEW)).all()
+   ```
+
+2. **Iterate each order** and apply same logic as `process_single_order()`:
+   - Fetch order lines
+   - Build items list with location lookup
+   - Assign picking order
+   - Run solver
+   - Save JSON
+   - Update order status
+
+3. **Synchronous wrapper:** Uses `async with engine.begin()` and `conn.run_sync()` to bridge async/sync database access.
+
+**Key Difference from `process_single_order()`:**
+- Uses **synchronous** session (`Session`) within an async context
+- Prints progress to stdout (instead of logging)
+- Processes multiple orders in sequence
+
+---
+
+### Function 3: `__main__`
+
+```python
+if __name__ == "__main__":
+    asyncio.run(process_all_new_orders())
+```
+
+Entry point for **standalone execution** (useful for cron jobs, manual CLI invocation).
+
+---
+
+### Data Flow Diagram
+
+```
+Database
+  ├─ Order (order_id, order_number, status)
+  ├─ OrderLine (order_id, product_id, quantity_ordered)
+  ├─ Product (sku, name, dimensions, weight, flags)
+  ├─ Inventory (product_id, location_id, quantity)
+  └─ Location (location_id, location_code)
+           │
+           ▼
+     piler_adapter.py
+           │
+      ┌────┴─────────┬──────────────┬────────────┐
+      │              │              │            │
+   Extract      Transform      Enrich       Validate
+   (DB queries) (→ Item)    (location,    (non-null,
+                           picking_order) sensible dims)
+      │
+      ▼
+   piler.Item[]
+      │
+      ▼
+   piler.solve_multiple_pallets()
+      │
+      ▼
+   [Pallet1, Pallet2, ...]
+   (with x,y,z coordinates)
+      │
+      ├─→ Save JSON file
+      └─→ Update Order.status (NEW → PACKING)
+```
+
+---
+
+### Error Handling & Validation
+
+| Scenario | Behavior |
+|----------|----------|
+| Order not found | Log error, return `None` |
+| Order not in NEW status | Log warning, skip, return `None` |
+| Product not found | Log error, skip product, continue with others |
+| Location not found | Use empty location code (""), continue |
+| No items in order | Log error, return `None` |
+| Database connection fails | Rollback, log error, return `None` |
+| JSON save fails | Log error, order status NOT updated |
+
+---
+
+### Logging Output Example
+
+```
+INFO  Processing Order #ORD-12345 (ID: 1)
+INFO    Items in order: 3
+INFO    - Added 5x Winter Jacket
+INFO    - Added 10x Summer Hat
+INFO    - Added 2x Boots
+INFO  Total items to pack: 17
+INFO  Starting packing algorithm with 17 items...
+INFO  Successfully saved pallet instructions: pallet_instructions_ORD-12345_20260219_143022.json
+INFO  Order ORD-12345 status updated to PACKING (ready for picking)
+```
+
+---
+
+### Configuration & Tuning
+
+#### Pallet Dimensions
+```python
+pallet_H = 150  # Height (cm)
+pallet_W = 80   # Width (cm)
+pallet_D = 120  # Depth (cm)
+```
+
+**Editable per warehouse.** Modify these values if using non-standard pallets.
+
+#### Solver Parameters (from `piler.solve_multiple_pallets()`)
+```python
+solve_single_pallet(...,
+    gravity_weight=150,        # Penalty per cm height (weight distribution)
+    corner_weight=2,           # Penalty for corner placement
+    clustering_weight=1,       # Strength of item grouping
+    max_z_penalty=4580,        # Penalty per cm total height
+    location_weight=200)       # Penalty for location ordering violation
+```
+
+Passed through `**kwargs` from `solve_multiple_pallets()`.
+
+---
+
+### Integration Points
+
+#### Called From
+- **REST API Endpoint:** `/orders/{order_id}/pack` → calls `process_single_order()`
+- **Background Task/Scheduler:** Cron job → calls `process_all_new_orders()`
+
+#### Calls To
+- **`piler.solve_multiple_pallets()`** - The core solver
+- **`piler.Item`** - Data structure for items
+- **SQLAlchemy ORM** - Database access
+- **File System** - Save JSON output
+
+#### Produces
+- **Pallet JSON file:** `Pallets_Json/pallet_instructions_*.json`
+- **Order status update:** Database (NEW → PACKING)
+- **Logs:** `logging` module output
+
+---
+
+### Performance Characteristics
+
+| Metric | Value | Notes |
+|--------|-------|-------|
+| **Query overhead** | ~200-500ms | Database round-trips for order/inventory lookup |
+| **Item creation** | O(n) | Linear in total items |
+| **Picking order assignment** | O(n log n) | Sorting unique locations |
+| **Solver execution** | 2-10s | Dominated by `solve_multiple_pallets()` |
+| **JSON serialization** | ~50-100ms | Linear in items & pallets |
+| **File I/O** | ~10-50ms | Writing JSON to disk |
+| **Total per order** | 3-15s | Mostly solver time |
+
+---
+
+### Best Practices
+
+1. **Error Handling:** Always wrap adapter calls in try-catch; log failures with order_id.
+2. **Async Considerations:** Use `process_single_order()` in REST handlers (non-blocking).
+3. **Batch Processing:** Use `process_all_new_orders()` for scheduled jobs (lower priority).
+4. **JSON Retention:** Archive pallet instructions for audit trail & re-packing if needed.
+5. **Location Validation:** Ensure all products have inventory records with valid locations.
+6. **Dimension Validation:** Check that product dimensions are reasonable (>0).
+
+---
+
+### Example: Calling from FastAPI
+
+```python
+from fastapi import APIRouter, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+from .piler_adapter import process_single_order
+
+router = APIRouter(prefix="/orders", tags=["orders"])
+
+@router.post("/{order_id}/pack")
+async def pack_order(order_id: int, db: AsyncSession):
+    """Pack a single order and generate pallet instructions."""
+    result_file = await process_single_order(order_id, db)
+    
+    if result_file is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Failed to pack order {order_id}"
+        )
+    
+    return {
+        "status": "success",
+        "order_id": order_id,
+        "pallet_file": result_file
+    }
+```
+
+---
+
 ## Glossary
 
 | Term | Definition |
@@ -503,6 +906,8 @@ location_to_order = {"A-01-01": 1, "A-02-01": 2}
 | **Support** | Valid contact between two boxes (sufficient overlap + contact) |
 | **Fragile** | Item that cannot have anything on top |
 | **Clustering** | Minimizing distance between same-name items |
+| **Adapter** | Data bridge between database and packing algorithm |
+| **Location Code** | Warehouse aisle/rack identifier (e.g., "A-01-01") |
 
 ---
 
@@ -511,4 +916,6 @@ location_to_order = {"A-01-01": 1, "A-02-01": 2}
 - **Google OR-Tools:** https://developers.google.com/optimization/install
 - **SAT Solver Docs:** https://developers.google.com/optimization/reference/python/sat
 - **3D Bin Packing Problem:** Classic NP-hard combinatorial optimization problem
+- **SQLModel:** https://sqlmodel.tiangolo.com
+- **FastAPI with Async:** https://fastapi.tiangolo.com/async-sql-databases
 
