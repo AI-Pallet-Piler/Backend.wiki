@@ -5,12 +5,12 @@ Welcome to the Backend wiki! This service contains the core warehouse management
 > **Note:** For system architecture, deployment, and API gateway details, see [Architecture Documentation](../Architecture.wiki/Home.md)
 
 ## Table of Contents
-- [Overview](#overview)
-- [Core Features](#core-features)
-- [API Endpoints](#api-endpoints)
-- [Database Models](#database-models)
-- [Services](#services)
-- [Setup & Running](#setup--running)
+1. [Overview](#overview)
+2. [Core Features](#core-features)
+3. [API Endpoints](#api-endpoints)
+4. [Database Models](#database-models)
+5. [Services](#services)
+6. [Setup & Running](#setup--running)
 
 ---
 
@@ -252,7 +252,6 @@ curl http://localhost:8000/docs
 - ✅ **Type Hints** - All models use Pydantic for request/response validation
 - ✅ **SQLModel** - Combines SQLAlchemy ORM with Pydantic models
 - ✅ **CORS Enabled** - Configured for frontends on ports 5173, 3000, 8080
-- ✅ **No Authorization** - All endpoints authenticated via API Gateway (auth checks deferred)
 
 ### Request Path
 ```
