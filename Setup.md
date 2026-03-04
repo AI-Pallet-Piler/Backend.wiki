@@ -1,0 +1,350 @@
+# Backend Setup & Running
+
+Setup instructions and development guide for the Backend service.
+
+---
+
+## Prerequisites
+
+### System Requirements
+- **OS:** Linux, macOS, or Windows with WSL2
+- **RAM:** Minimum 4GB (8GB recommended)
+- **Disk:** 2GB free space
+
+### Software Requirements
+
+1. **Python 3.11+**
+   ```bash
+   python --version  # Should be 3.11 or higher
+   ```
+
+2. **PostgreSQL 13+**
+   - Running locally or via Docker
+   - Database created and accessible
+
+3. **Docker & Docker Compose** (recommended)
+   - For containerized deployment
+   - Includes all dependencies
+
+---
+
+## Quick Start (Docker)
+
+### 1. Start with Docker Compose
+
+From the `Architecture` directory:
+
+```bash
+cd Architecture
+docker compose up backend -d
+```
+
+This will:
+- Start PostgreSQL (if not running)
+- Build Backend image
+- Run database migrations
+- Seed initial data
+- Start the service on port 8000
+
+### 2. Verify Service
+
+```bash
+# Check health
+curl http://localhost:8000/health
+
+# View logs
+docker compose logs backend -f
+
+# Stop service
+docker compose stop backend
+```
+
+### 3. Access API Documentation
+
+Open in browser:
+- **Swagger UI:** http://localhost:8000/docs
+- **ReDoc:** http://localhost:8000/redoc
+
+---
+
+## Local Development
+
+### 1. Clone Repository
+
+```bash
+git clone https://github.com/AI-Pallet-Piler/Backend.git
+cd Backend
+```
+
+### 2. Create Virtual Environment
+
+```bash
+python -m venv venv
+
+# Activate (Linux/macOS)
+source venv/bin/activate
+
+# Activate (Windows)
+venv\Scripts\activate
+```
+
+### 3. Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+**Key Dependencies:**
+- `fastapi` - Web framework
+- `sqlmodel` - ORM (SQLAlchemy + Pydantic)
+- `asyncpg` - Async PostgreSQL driver
+- `ortools` - Google OR-Tools for algorithm
+- `uvicorn` - ASGI server
+
+### 4. Configure Environment
+
+Create `.env` file:
+
+```bash
+# Database
+DATABASE_URL=postgresql://admin:password@localhost:5432/ai_pallet_piler
+
+# Security
+SECRET_KEY=your-secret-key-at-least-32-chars-long
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+
+# Service
+BACKEND_PORT=8000
+LOG_LEVEL=INFO
+
+# Packing Service
+PACKING_SERVICE_ENABLED=true
+PACKING_SERVICE_INTERVAL=30
+```
+
+### 5. Initialize Database
+
+```bash
+# Start PostgreSQL (if not running)
+docker run -d \
+  --name postgres \
+  -e POSTGRES_USER=admin \
+  -e POSTGRES_PASSWORD=password \
+  -e POSTGRES_DB=ai_pallet_piler \
+  -p 5432:5432 \
+  postgres:13
+
+# Tables are created automatically on first run
+```
+
+### 6. Seed Test Data
+
+```bash
+# Create initial users
+python app/add_initial_users.py
+
+# Create sample orders
+python app/add_initial_orders.py
+```
+
+**Test Users Created:**
+| Email | Password | Badge | Role |
+|-------|----------|-------|------|
+| admin@example.com | admin123 | A1001 | admin |
+| manager@example.com | manager123 | M2002 | manager |
+| picker@example.com | picker123 | P3003 | picker |
+
+### 7. Run Development Server
+
+```bash
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+**Options:**
+- `--reload` - Auto-reload on code changes
+- `--host 0.0.0.0` - Accept external connections
+- `--port 8000` - Listen on port 8000
+- `--log-level debug` - Verbose logging
+
+---
+
+## Project Structure
+
+```
+backend/
+├── app/
+│   ├── __init__.py
+│   ├── main.py                      # FastAPI app entry point
+│   ├── db.py                        # Database connection
+│   ├── config.py                    # Configuration
+│   ├── add_initial_users.py         # User seed script
+│   ├── add_initial_orders.py        # Order seed script
+│   ├── algorithms/
+│   │   └── PalletPiler/             # Packing algorithm
+│   ├── api/
+│   │   └── v1/
+│   │       └── endpoints/           # REST endpoints
+│   │           ├── orders.py
+│   │           ├── products.py
+│   │           ├── inventory.py
+│   │           ├── users.py
+│   │           ├── auth.py
+│   │           └── reports.py
+│   ├── core/
+│   │   ├── config.py                # Core settings
+│   │   └── security.py              # Password hashing
+│   ├── models/                      # Database models
+│   │   ├── user.py
+│   │   ├── product.py
+│   │   ├── order.py
+│   │   └── inventory.py
+│   └── services/
+│       └── packing_service.py       # Background packing worker
+├── requirements.txt
+├── Dockerfile
+└── README.md
+```
+
+---
+
+## Testing
+
+### Manual Testing
+
+```bash
+# List orders
+curl http://localhost:8000/api/v1/orders
+
+# Create order
+curl -X POST http://localhost:8000/api/v1/orders \
+  -H "Content-Type: application/json" \
+  -d '{
+    "customer_name": "Test Corp",
+    "priority": 3,
+    "items": [
+      {"product_id": "...", "quantity": 10}
+    ]
+  }'
+
+# Check health
+curl http://localhost:8000/health
+```
+
+### Integration Tests
+
+```bash
+# Run tests (if implemented)
+pytest tests/
+
+# With coverage
+pytest --cov=app tests/
+```
+
+---
+
+## Troubleshooting
+
+### Database Connection Issues
+
+**Error:** `Connection refused`
+
+**Solutions:**
+```bash
+# Check PostgreSQL is running
+docker ps | grep postgres
+
+# Test connection
+psql -U admin -d ai_pallet_piler -h localhost
+
+# Check DATABASE_URL in .env
+echo $DATABASE_URL
+```
+
+### Port Already in Use
+
+**Error:** `Address already in use`
+
+**Solutions:**
+```bash
+# Find process using port 8000
+lsof -i :8000         # Linux/macOS
+netstat -ano | findstr :8000  # Windows
+
+# Kill process or use different port
+uvicorn app.main:app --port 8001
+```
+
+### Import Errors
+
+**Error:** `ModuleNotFoundError`
+
+**Solutions:**
+```bash
+# Ensure virtual environment is activated
+source venv/bin/activate
+
+# Reinstall dependencies
+pip install -r requirements.txt
+
+# Check Python path
+python -c "import sys; print(sys.path)"
+```
+
+### Database Migration Issues
+
+**Error:** Tables not created
+
+**Solutions:**
+```bash
+# Drop and recreate database
+dropdb ai_pallet_piler
+createdb ai_pallet_piler
+
+# Restart service (tables auto-create)
+uvicorn app.main:app --reload
+```
+
+---
+
+## Production Deployment
+
+### Environment Variables
+
+Use production-ready values:
+
+```bash
+DATABASE_URL=postgresql://user:secure_pass@prod-db:5432/db
+SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
+LOG_LEVEL=WARNING
+PACKING_SERVICE_INTERVAL=60
+```
+
+### Docker Build
+
+```bash
+docker build -t ai-pallet-piler-backend:latest .
+docker run -d \
+  -p 8000:8000 \
+  --env-file .env \
+  ai-pallet-piler-backend:latest
+```
+
+### Security Checklist
+
+- [ ] Use strong `SECRET_KEY` (min 32 chars)
+- [ ] Enable HTTPS/TLS
+- [ ] Configure firewall rules (only allow gateway access)
+- [ ] Set up database connection pooling
+- [ ] Enable query logging for audit
+- [ ] Regular security updates
+- [ ] Rotate credentials periodically
+
+---
+
+## Related Documentation
+
+- [API Endpoints](API-Endpoints.md) - REST API reference
+- [Database Models](Database-Models.md) - Data schemas
+- [Services](Services.md) - Background services
+- [System Setup](https://github.com/AI-Pallet-Piler/Architecture/wiki/Setup-and-Installation) - Full system deployment
