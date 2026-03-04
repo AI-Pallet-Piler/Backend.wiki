@@ -64,9 +64,9 @@ Uses **Google OR-Tools Constraint Programming Solver** to optimize pallet arrang
 ### 🔄 Automatic Order Processing
 
 - **PalletPiler Service** runs continuously in background
-- Automatically processes new orders (status = `pending`)
+- Automatically processes new orders (status = `new`)
 - Generates optimal packing plans using AI algorithm
-- Updates order status through workflow (pending → processing → packed)
+- Updates order status through workflow (`new` → `ready` → `picking` → `packing` → `shipped`)
 
 **See:** [Services Documentation](Services.md)
 
@@ -96,18 +96,19 @@ async def get_orders(session: AsyncSession):
 
 All models use Pydantic for type validation:
 ```python
-class OrderCreate(BaseModel):
-    customer_name: str
-    priority: int = Field(ge=1, le=5)
-    items: List[OrderItemCreate]
+class OrderCreate(SQLModel):
+    order_number: str
+    customer_name: Optional[str] = None
+    priority: int = 1
+    order_lines: Optional[List[OrderLineCreate]] = []
 ```
 
 ### Response Format
 
-Standardized responses across all endpoints:
+Endpoints return data directly. Errors follow FastAPI's standard format:
 ```json
 {
-  "data": {...},
+  "detail": "Error message"
   "status": "success",
   "code": 200,
   "timestamp": "2026-03-04T10:00:00Z",
@@ -165,5 +166,3 @@ When modifying the backend:
 4. Update relevant documentation
 5. Test against existing seed data
 6. Follow async/await patterns
-
-
