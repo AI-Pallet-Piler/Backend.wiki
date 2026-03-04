@@ -2,7 +2,7 @@
 
 Welcome to the Backend wiki! This service contains the core warehouse management business logic including order management, inventory tracking, and the AI pallet piling optimization algorithm.
 
-> **Note:** For system architecture, deployment, and API gateway details, see [Architecture Documentation](../Architecture.wiki/Home.md)
+> **Note:** For system architecture, deployment, and API gateway details, see [Architecture Documentation](https://github.com/AI-Pallet-Piler/Architecture/wiki)
 
 ## Table of Contents
 1. [Overview](#overview)
@@ -41,7 +41,7 @@ Uses **Google OR-Tools Constraint Programming Solver** to optimize pallet arrang
 - **Fragility handling** - Prevents stacking fragile items
 - **Product clustering** - Groups similar items together
 
-**See:** [Pallet Piling Algorithm Details](Piler-Algorithm.md)
+**See:** [Pallet Piling Algorithm Details](Piler-Algorithm)
 
 ### 🔄 Automatic Order Processing
 - **PalletPiler Service** runs in background
@@ -274,12 +274,11 @@ All responses include:
 
 ## Related Documentation
 
-- **[Pallet Piling Algorithm](Piler-Algorithm.md)** - Detailed algorithm documentation with examples
-- **[System Architecture](../Architecture.wiki/Home.md)** - Full system design and data flow
-- **[API Gateway](../API-gateway.wiki/Home.md)** - Request routing and middleware
-- **[Security API](../Security-API.wiki/Home.md)** - Authentication and token management
-- **[Setup Guide](../../Architecture/README.md)** - Docker Compose setup
-
+- **[Pallet Piling Algorithm](Piler-Algorithm)** - Detailed algorithm documentation with examples
+- **[System Architecture](https://github.com/AI-Pallet-Piler/Architecture/wiki)** - Full system design and data flow
+- **[API Gateway](https://github.com/AI-Pallet-Piler/API-gateway/wiki)** - Request routing and middleware
+- **[Security API](https://github.com/AI-Pallet-Piler/Security-API/wiki)** - Authentication and token management
+- **[Setup Guide](https://github.com/AI-Pallet-Piler/Architecture/blob/main/README.md)** - Docker Compose setup
 ---
 
 ## Contributing
