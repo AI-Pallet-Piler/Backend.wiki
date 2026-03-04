@@ -4,6 +4,7 @@ Setup instructions and development guide for the Backend service.
 
 ---
 
+
 ## Prerequisites
 
 ### System Requirements
@@ -107,20 +108,11 @@ Create `.env` file:
 
 ```bash
 # Database
-DATABASE_URL=postgresql://admin:password@localhost:5432/ai_pallet_piler
-
-# Security
-SECRET_KEY=your-secret-key-at-least-32-chars-long
-JWT_ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
+DATABASE_URL=postgresql+asyncpg://admin:password@localhost:5432/ai_pallet_piler
 
 # Service
 BACKEND_PORT=8000
 LOG_LEVEL=INFO
-
-# Packing Service
-PACKING_SERVICE_ENABLED=true
-PACKING_SERVICE_INTERVAL=30
 ```
 
 ### 5. Initialize Database
@@ -175,34 +167,43 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 backend/
 ├── app/
 │   ├── __init__.py
-│   ├── main.py                      # FastAPI app entry point
-│   ├── db.py                        # Database connection
-│   ├── config.py                    # Configuration
-│   ├── add_initial_users.py         # User seed script
-│   ├── add_initial_orders.py        # Order seed script
+│   ├── main.py                       # FastAPI app entry point, lifespan, CORS, router registration
+│   ├── db.py                         # Async engine, session factory, create_tables()
+│   ├── add_initial_users.py          # User seed script (runs on startup)
+│   ├── add_initial_orders.py         # Order + navigation seed script (runs on startup)
 │   ├── algorithms/
-│   │   └── PalletPiler/             # Packing algorithm
+│   │   └── PalletPiler/
+│   │       ├── piler.py              # Core OR-Tools constraint solver
+│   │       ├── piler_adapter.py      # DB → solver bridge
+│   │       └── Pallets_Json/         # Generated pallet instruction JSON files
 │   ├── api/
 │   │   └── v1/
-│   │       └── endpoints/           # REST endpoints
-│   │           ├── orders.py
-│   │           ├── products.py
-│   │           ├── inventory.py
-│   │           ├── users.py
-│   │           ├── auth.py
-│   │           └── reports.py
+│   │       └── endpoints/
+│   │           ├── auth.py           # POST /auth/validate
+│   │           ├── inventory.py      # CRUD for inventory
+│   │           ├── navigation.py     # Warehouse map, routing
+│   │           ├── orders.py         # Orders + pallet instructions
+│   │           ├── products.py       # CRUD for products
+│   │           ├── reports.py        # Issue reports
+│   │           ├── users.py          # User management
+│   │           └── user_service_users.py  # Internal user-service endpoint
 │   ├── core/
-│   │   ├── config.py                # Core settings
-│   │   └── security.py              # Password hashing
-│   ├── models/                      # Database models
-│   │   ├── user.py
-│   │   ├── product.py
-│   │   ├── order.py
-│   │   └── inventory.py
+│   │   ├── config.py                 # Application settings
+│   │   └── security.py              # bcrypt password hashing/verification
+│   ├── models/
+│   │   └── models.py                 # All SQLModel table definitions + enums
+│   ├── navigation/
+│   │   ├── config.py                 # Warehouse config loader
+│   │   ├── warehouse_generator.py    # Procedural map generation
+│   │   ├── postgis_exporter.py       # Save map to PostGIS database
+│   │   ├── routing.py                # Shortest-path routing service
+│   │   └── data/
+│   │       └── warehouse_config.yaml # Default warehouse layout config
 │   └── services/
-│       └── packing_service.py       # Background packing worker
+│       └── packing_service.py        # Event listener + async queue processor
 ├── requirements.txt
 ├── Dockerfile
+├── Dockerfile.postgis
 └── README.md
 ```
 
@@ -220,12 +221,14 @@ curl http://localhost:8000/api/v1/orders
 curl -X POST http://localhost:8000/api/v1/orders \
   -H "Content-Type: application/json" \
   -d '{
+    "order_number": "ORD-MANUAL-001",
     "customer_name": "Test Corp",
-    "priority": 3,
-    "items": [
-      {"product_id": "...", "quantity": 10}
+    "priority": 1,
+    "order_lines": [
+      {"product_id": 1, "quantity_ordered": 10}
     ]
   }'
+
 
 # Check health
 curl http://localhost:8000/health
@@ -314,10 +317,8 @@ uvicorn app.main:app --reload
 Use production-ready values:
 
 ```bash
-DATABASE_URL=postgresql://user:secure_pass@prod-db:5432/db
-SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
+DATABASE_URL=postgresql+asyncpg://user:secure_pass@prod-db:5432/db
 LOG_LEVEL=WARNING
-PACKING_SERVICE_INTERVAL=60
 ```
 
 ### Docker Build
@@ -332,7 +333,7 @@ docker run -d \
 
 ### Security Checklist
 
-- [ ] Use strong `SECRET_KEY` (min 32 chars)
+- [ ] Use strong database credentials
 - [ ] Enable HTTPS/TLS
 - [ ] Configure firewall rules (only allow gateway access)
 - [ ] Set up database connection pooling
