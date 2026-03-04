@@ -302,7 +302,7 @@ The adapter bridges the database and the algorithm:
    - Set each item's `picking_order` to its location rank
 5. **Run solver:** `solve_multiple_pallets(all_items, 80, 120, 150)`
 6. **Save output:** JSON file with pallet instructions
-7. **Update order status:** NEW → PACKING
+7. **Update order status:** NEW → READY
 
 ---
 
@@ -441,7 +441,7 @@ solve_single_pallet(items, pallet_w, pallet_d, pallet_h,
 2. **User/API triggers packing** → `process_single_order(order_id)`
 3. **Adapter queries DB** → builds Item list with locations & picking orders
 4. **Solver runs** → generates optimal pallet arrangement (JSON)
-5. **Order status** → NEW → PACKING
+5. **Update order status:** NEW → READY (algorithm done, ready for picking)
 6. **Frontend** → displays 3D visualization of packed pallet
 7. **Picker** → picks items in layer order using handheld device
 
@@ -667,12 +667,12 @@ with open(filename, 'w') as f:
 #### Step 7: Update Order Status
 
 ```python
-order.status = OrderStatus.PACKING  # NEW → PACKING
+order.status = OrderStatus.READY  # NEW → READY
 db.add(order)
 await db.commit()
 ```
 
-Marks order as ready for picking (pallets generated).
+Marks order as ready for picking (pallet instructions generated).
 
 #### Error Handling
 
@@ -761,7 +761,7 @@ Database
    (with x,y,z coordinates)
       │
       ├─→ Save JSON file
-      └─→ Update Order.status (NEW → PACKING)
+      └─→ Update Order.status (NEW → READY)
 ```
 
 ---
@@ -835,7 +835,7 @@ Passed through `**kwargs` from `solve_multiple_pallets()`.
 
 #### Produces
 - **Pallet JSON file:** `Pallets_Json/pallet_instructions_*.json`
-- **Order status update:** Database (NEW → PACKING)
+- **Order status update:** Database (NEW → READY)
 - **Logs:** `logging` module output
 
 ---
@@ -918,4 +918,3 @@ async def pack_order(order_id: int, db: AsyncSession):
 - **3D Bin Packing Problem:** Classic NP-hard combinatorial optimization problem
 - **SQLModel:** https://sqlmodel.tiangolo.com
 - **FastAPI with Async:** https://fastapi.tiangolo.com/async-sql-databases
-
